@@ -1,6 +1,7 @@
 package com.ezbook.mobile.ui.home
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,9 +27,12 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -41,6 +45,7 @@ import com.ezbook.mobile.ui.components.HorizontalDivider
 import com.ezbook.mobile.ui.components.LoadingBox
 import com.ezbook.mobile.ui.theme.LedgerColors
 import com.ezbook.mobile.ui.theme.LocalLedgerColors
+import com.ezbook.mobile.util.Dates
 import com.ezbook.mobile.util.Fmt
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -56,6 +61,7 @@ fun OverviewScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val colors = LocalLedgerColors.current
     val today = remember { LocalDate.now() }
+    var selectedDate by remember { mutableStateOf(today) }
 
     LaunchedEffect(Unit) { viewModel.onEnter() }
 
@@ -127,7 +133,16 @@ fun OverviewScreen(
                         }
                     }
 
-                    item { TodayCard(state, colors) }
+                    item {
+                        MonthCalendarCard(
+                            year = today.year,
+                            month = today.monthValue,
+                            selectedDate = selectedDate,
+                            stats = state.dayStats,
+                            currency = state.currency,
+                            onSelect = { selectedDate = it }
+                        )
+                    }
                     item { RangeCard(state, colors) }
                 }
             }
@@ -138,11 +153,39 @@ fun OverviewScreen(
 private fun weekdayText(dayOfWeek: DayOfWeek): String =
     dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.SIMPLIFIED_CHINESE)
 
-/* ------------------------- 今天 ------------------------- */
+/* ------------------------- 收支日历 ------------------------- */
 
+/** 首页收支日历：直接展示当月每日的支出 / 收入，点击某天高亮查看当日合计 */
 @Composable
-private fun TodayCard(state: OverviewUiState, colors: LedgerColors) {
-    val stat = state.stat(OverviewRange.TODAY)
+private fun MonthCalendarCard(
+    year: Int,
+    month: Int,
+    selectedDate: LocalDate,
+    stats: Map<LocalDate, CalendarDayStat>,
+    currency: String,
+    onSelect: (LocalDate) -> Unit
+) {
+    val ledgerColors = LocalLedgerColors.current
+    val monthStart = LocalDate.of(year, month, 1)
+    // 周一作为一周的第一天
+    val leading = (monthStart.dayOfWeek.value + 6) % 7
+    val daysInMonth = monthStart.lengthOfMonth()
+    val today = LocalDate.now()
+
+    val cells = remember(year, month) {
+        val list = ArrayList<LocalDate?>(42)
+        repeat(leading) { list.add(null) }
+        for (day in 1..daysInMonth) {
+            list.add(monthStart.withDayOfMonth(day))
+        }
+        while (list.size % 7 != 0) {
+            list.add(null)
+        }
+        list
+    }
+    val selectedStat = stats[selectedDate]
+    val selectedIncome = selectedStat?.income ?: 0L
+    val selectedExpense = selectedStat?.expense ?: 0L
 
     Surface(
         modifier = Modifier
@@ -151,58 +194,153 @@ private fun TodayCard(state: OverviewUiState, colors: LedgerColors) {
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface
     ) {
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
-            Text(
-                text = "今天",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(Modifier.height(10.dp))
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                AmountBlock(
-                    label = "支出",
-                    amount = stat.expense,
-                    color = colors.expense,
-                    currency = state.currency,
-                    big = true,
-                    modifier = Modifier.weight(1f)
-                )
-                AmountBlock(
-                    label = "收入",
-                    amount = stat.income,
-                    color = colors.income,
-                    currency = state.currency,
-                    big = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = "结余",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = Fmt.moneyWithSymbol(stat.balance, state.currency),
+                    text = Dates.monthLabel(year, month),
                     style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+                Spacer(Modifier.weight(1f))
+                if (selectedIncome > 0) {
+                    Text(
+                        text = "+${Fmt.moneyWithSymbol(selectedIncome, currency)}",
+                        fontSize = 11.sp,
+                        color = ledgerColors.income
+                    )
+                }
+                if (selectedIncome > 0 && selectedExpense > 0) {
+                    Spacer(Modifier.width(8.dp))
+                }
+                if (selectedExpense > 0) {
+                    Text(
+                        text = "-${Fmt.moneyWithSymbol(selectedExpense, currency)}",
+                        fontSize = 11.sp,
+                        color = ledgerColors.expense
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            Row(modifier = Modifier.fillMaxWidth()) {
+                listOf("一", "二", "三", "四", "五", "六", "日").forEach { label ->
+                    Text(
+                        text = label,
+                        modifier = Modifier.weight(1f),
+                        textAlign = TextAlign.Center,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            cells.chunked(7).forEach { week ->
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    week.forEach { date ->
+                        if (date == null) {
+                            Spacer(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            )
+                        } else {
+                            CalendarDayCell(
+                                modifier = Modifier.weight(1f),
+                                date = date,
+                                stat = stats[date],
+                                selected = date == selectedDate,
+                                isToday = date == today,
+                                onClick = { onSelect(date) }
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-/* ------------------------- 本周 / 本月 / 今年 ------------------------- */
+/** 日历中的单日格子：日期 + 当日支出 / 收入 */
+@Composable
+private fun CalendarDayCell(
+    date: LocalDate,
+    stat: CalendarDayStat?,
+    selected: Boolean,
+    isToday: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ledgerColors = LocalLedgerColors.current
+    val income = stat?.income ?: 0L
+    val expense = stat?.expense ?: 0L
+    val background = when {
+        selected -> MaterialTheme.colorScheme.primary
+        isToday -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        else -> Color.Transparent
+    }
+
+    Column(
+        modifier = modifier
+            .height(48.dp)
+            .padding(2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(background)
+            .clickable(onClick = onClick)
+            .padding(vertical = 3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = date.dayOfMonth.toString(),
+            fontSize = 12.sp,
+            lineHeight = 15.sp,
+            fontWeight = if (selected || isToday) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            maxLines = 1
+        )
+        if (expense > 0) {
+            Text(
+                text = "-${Fmt.compactMoney(expense)}",
+                fontSize = 7.5.sp,
+                lineHeight = 9.sp,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                } else {
+                    ledgerColors.expense
+                },
+                maxLines = 1
+            )
+        }
+        if (income > 0) {
+            Text(
+                text = "+${Fmt.compactMoney(income)}",
+                fontSize = 7.5.sp,
+                lineHeight = 9.sp,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                } else {
+                    ledgerColors.income
+                },
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/* ------------------------- 今天 / 本周 / 本月 / 今年 ------------------------- */
 
 @Composable
 private fun RangeCard(state: OverviewUiState, colors: LedgerColors) {
-    val ranges = remember { listOf(OverviewRange.WEEK, OverviewRange.MONTH, OverviewRange.YEAR) }
+    val ranges = remember { listOf(OverviewRange.TODAY, OverviewRange.WEEK, OverviewRange.MONTH, OverviewRange.YEAR) }
 
     Surface(
         modifier = Modifier
@@ -268,37 +406,5 @@ private fun RangeCard(state: OverviewUiState, colors: LedgerColors) {
                 }
             }
         }
-    }
-}
-
-/* ------------------------- 通用 ------------------------- */
-
-@Composable
-private fun AmountBlock(
-    label: String,
-    amount: Long,
-    color: Color,
-    currency: String,
-    big: Boolean = false,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = Fmt.moneyWithSymbol(amount, currency),
-            fontSize = if (big) 22.sp else 16.sp,
-            fontWeight = FontWeight.Bold,
-            color = color,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }

@@ -137,9 +137,9 @@ fun AppRoot() {
                 onCopy = { sourceId, withTime ->
                     navController.navigate(Routes.copy(sourceId, withTime))
                 },
-                // 保存成功后回到账单明细，而不是首页
+                // 保存成功后回到首页的账单页（复制可能从编辑页进入，需越过中间页面直接回首页）
                 onSaved = { id, time ->
-                    navController.popBackStack()
+                    returnHomeToBills(navController)
                     focusTxId = id
                     focusTxTime = time
                     selectedTab = TAB_BILLS
@@ -159,12 +159,19 @@ fun AppRoot() {
                     navController.navigate(Routes.copy(sourceId, copyWithTime))
                 },
                 onSaved = { id, time ->
-                    navController.popBackStack()
+                    returnHomeToBills(navController)
                     focusTxId = id
                     focusTxTime = time
                     selectedTab = TAB_BILLS
                 }
             )
         }
+    }
+}
+
+/** 保存 / 复制账单后直接回到首页（账单 Tab），不回到中间的编辑页 */
+private fun returnHomeToBills(navController: androidx.navigation.NavController) {
+    if (!navController.popBackStack(Routes.HOME, inclusive = false)) {
+        navController.popBackStack()
     }
 }

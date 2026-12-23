@@ -13,8 +13,8 @@ android {
         applicationId = "com.ezbook.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "2.0.6"
+        versionCode = 45
+        versionName = "2.0.8"
         vectorDrawables { useSupportLibrary = true }
     }
 

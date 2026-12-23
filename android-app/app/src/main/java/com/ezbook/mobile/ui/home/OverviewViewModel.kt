@@ -7,6 +7,9 @@ import com.ezbook.mobile.data.EzBookRepository
 import com.ezbook.mobile.data.model.CATEGORY_TYPE_EXPENSE
 import com.ezbook.mobile.data.model.CATEGORY_TYPE_INCOME
 import com.ezbook.mobile.data.model.StatisticItem
+import com.ezbook.mobile.data.model.TX_TYPE_EXPENSE
+import com.ezbook.mobile.data.model.TX_TYPE_INCOME
+import com.ezbook.mobile.util.Dates
 import com.ezbook.mobile.util.Fmt
 import com.ezbook.mobile.util.describeError
 import kotlinx.coroutines.CancellationException
@@ -40,12 +43,20 @@ data class PeriodStat(
     val balance: Long get() = income - expense
 }
 
+/** 日历单日收支汇总 */
+data class CalendarDayStat(
+    val income: Long = 0,
+    val expense: Long = 0
+)
+
 data class OverviewUiState(
     val loading: Boolean = true,
     val refreshing: Boolean = false,
     val error: String? = null,
     val currency: String = "CNY",
-    val stats: List<PeriodStat> = emptyList()
+    val stats: List<PeriodStat> = emptyList(),
+    /** 当月每天的收支合计，用于首页收支日历 */
+    val dayStats: Map<LocalDate, CalendarDayStat> = emptyMap()
 ) {
     val hasData: Boolean get() = stats.isNotEmpty()
 
@@ -101,12 +112,31 @@ class OverviewViewModel : ViewModel() {
                     }.awaitAll()
                 }
 
+                // 当月每日收支：供首页收支日历直接展示
+                val today = LocalDate.now()
+                val monthItems = runCatching {
+                    Graph.repo.monthTransactions(today.year, today.monthValue)
+                }.getOrDefault(emptyList())
+                val dayStats = buildMap<LocalDate, CalendarDayStat> {
+                    monthItems.forEach { item ->
+                        if (item.type != TX_TYPE_EXPENSE && item.type != TX_TYPE_INCOME) return@forEach
+                        val date = Dates.toLocalDate(item.time, item.utcOffset)
+                        val existing = this[date] ?: CalendarDayStat()
+                        this[date] = if (item.type == TX_TYPE_INCOME) {
+                            existing.copy(income = existing.income + item.sourceAmount)
+                        } else {
+                            existing.copy(expense = existing.expense + item.sourceAmount)
+                        }
+                    }
+                }
+
                 loadedOnce = true
                 _state.update {
                     it.copy(
                         loading = false,
                         refreshing = false,
                         stats = stats,
+                        dayStats = dayStats,
                         currency = currencyOf(),
                         error = null
                     )
